@@ -112,6 +112,15 @@ type User struct {
 	Path dbus.ObjectPath
 }
 
+type Inhibitor struct {
+	What string
+	Who  string
+	Why  string
+	Mode string
+	Pid  int64
+	Uid  int64
+}
+
 func (s Session) toInterface() []interface{} {
 	return []interface{}{s.ID, s.UID, s.User, s.Seat, s.Path}
 }
@@ -164,6 +173,44 @@ func userFromInterfaces(user []interface{}) (*User, error) {
 
 	ret := User{UID: uid, Name: name, Path: path}
 	return &ret, nil
+}
+
+func inhibitorFromInterfaces(inhibitor []interface{}) (*Inhibitor, error) {
+	if len(inhibitor) != 6 {
+		return nil, fmt.Errorf("invalid number of inhibitor fields: %d", len(inhibitor))
+	}
+	values := [4]string{}
+	fieldToString := func(index int) error {
+		if val, ok := inhibitor[index].(string); !ok {
+			return fmt.Errorf("failed to typecast inhibitor field %d to string", index)
+		} else {
+			values[index] = val
+		}
+		return nil
+	}
+	for i := 0; i < 4; i += 1 {
+		if err := fieldToString(i); err != nil {
+			return nil, err
+		}
+	}
+
+	pid, ok := inhibitor[4].(int64)
+	if !ok {
+		return nil, fmt.Errorf("failed to typecast inhibitor field 5 to int64")
+	}
+
+	if len(inhibitor) <= 5 {
+		return nil, fmt.Errorf("pid field not available")
+	}
+	uid, ok := inhibitor[5].(int64)
+	if !ok {
+		return nil, fmt.Errorf("failed to typecast inhibitor field 6 to int64")
+	}
+
+	return &Inhibitor{What: values[0], Who: values[1],
+		Why: values[2], Mode: values[3],
+		Pid: pid, Uid: uid,
+	}, nil
 }
 
 // GetActiveSession may be used to get the session object path for the current active session
@@ -363,6 +410,24 @@ func (c *Conn) RebootWithFlags(flags uint64) error {
 func (c *Conn) ScheduleShutdown(typ ScheduleShutdownType, when time.Time) error {
 	call := c.object.Call(dbusManagerInterface+".ScheduleShutdown", 0, typ.String(), uint64(when.UTC().UnixMicro()))
 	return call.Err
+}
+
+// ListInhibitors lists the current active inhibitors.
+func (c *Conn) ListInhibitors() ([]Inhibitor, error) {
+	out := [][]interface{}{}
+
+	if err := c.object.Call(dbusManagerInterface+".ListInhibitors", 0).Store(&out); err != nil {
+		return nil, err
+	}
+	result := []Inhibitor{}
+	for _, v := range out {
+		if inhibitor, err := inhibitorFromInterfaces(v); err != nil {
+			return nil, err
+		} else {
+			result = append(result, *inhibitor)
+		}
+	}
+	return result, nil
 }
 
 func (c *Conn) SetWallMessage(message string, enable bool) error {
